@@ -41,29 +41,43 @@ function createWindow() {
 app.whenReady().then(() => {
 // Start the MCP HTTP agent (express) in-process
 spawnAgent({
-onConsentRequested: async ({ clientName, requestedPath }) => {
-// check stored policies
-const key = `${clientName}::${requestedPath}`;
-const stored = store.get(key);
-if (stored === 'allow') return true;
-if (stored === 'deny') return false;
+	onConsentRequested: async ({ clientName, requestedPath, operation = 'read' }) => {
+		// Auto-consent for testing scenarios when AUTOCONSENT=1 (no persistence changes)
+		if (process.env.AUTOCONSENT === '1') {
+			return true;
+		}
+		// Keys:
+		// baseKey -> allow_all (covers read & write)
+		// opKey   -> allow_read / allow_write or deny
+		const baseKey = `${clientName}::${requestedPath}`;
+		const opKey = `${baseKey}::${operation}`;
+		const baseStored = store.get(baseKey);
+		const opStored = store.get(opKey);
+		if (baseStored === 'allow_all') return true;
+		if (opStored === `allow_${operation}`) return true;
+		if (opStored === 'deny') return false;
 
+		const buttons = [
+			'Allow once',
+			`Always allow ${operation}`,
+			'Always allow read & write',
+			'Deny'
+		];
+		const result = dialog.showMessageBoxSync({
+			type: 'question',
+			buttons,
+			defaultId: 0,
+			cancelId: 3,
+			title: 'MCP Consent',
+			message: `${clientName} wants to ${operation} files under:\n${requestedPath}`
+		});
 
-const result = dialog.showMessageBoxSync({
-type: 'question',
-buttons: ['Allow once', 'Allow always', 'Deny'],
-defaultId: 0,
-cancelId: 2,
-title: 'MCP Consent',
-message: `${clientName} wants to read files under:\n${requestedPath}`
-});
-
-
-if (result === 0) return true; // once
-if (result === 1) { store.set(key, 'allow'); return true; }
-store.set(key, 'deny');
-return false;
-}
+		if (result === 0) return true; // once
+		if (result === 1) { store.set(opKey, `allow_${operation}`); return true; }
+		if (result === 2) { store.set(baseKey, 'allow_all'); return true; }
+		store.set(opKey, 'deny');
+		return false;
+	}
 });
 
 
